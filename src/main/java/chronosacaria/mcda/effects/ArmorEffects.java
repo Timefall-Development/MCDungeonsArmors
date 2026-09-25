@@ -5,6 +5,7 @@ import chronosacaria.mcda.api.AOECloudHelper;
 import chronosacaria.mcda.api.AOEHelper;
 import chronosacaria.mcda.api.AbilityHelper;
 import chronosacaria.mcda.api.CleanlinessHelper;
+import chronosacaria.mcda.api.interfaces.IMcdaCooldowns;
 import chronosacaria.mcda.blocks.FadingObsidianBlock;
 import chronosacaria.mcda.entities.SummonedBeeEntity;
 import chronosacaria.mcda.items.ArmorSets;
@@ -55,6 +56,10 @@ import static chronosacaria.mcda.api.CleanlinessHelper.*;
 import static chronosacaria.mcda.effects.ArmorEffectID.*;
 
 public class ArmorEffects {
+
+    // TRAVELCORE: перезарядки эффектов, в тиках
+    public static final int NIMBLE_TURTLE_COOLDOWN_TICKS = 10 * 20;       // 10 секунд
+    public static final int FALSE_IDOL_COOLDOWN_TICKS = 10 * 60 * 20;     // 10 минут
 
     public static EntityType<SummonedBeeEntity> summonedBee = SummonedEntityRegistry.SUMMONED_BEE_ENTITY;
 
@@ -313,14 +318,22 @@ public class ArmorEffects {
     public static void applyNimbleTurtleEffects(PlayerEntity playerEntity) {
         if (!playerEntity.isAlive())
             return;
+        if (playerEntity.getWorld().isClient)
+            return;
+        // TRAVELCORE: перезарядка 10 секунд на игрока
+        IMcdaCooldowns cooldowns = (IMcdaCooldowns) playerEntity;
+        if (cooldowns.getMcdaNimbleTurtleCooldown() > 0)
+            return;
 
         if (CleanlinessHelper.checkFullArmor(playerEntity, ArmorSets.NIMBLE_TURTLE)
                 || (ARMOR_EFFECT_ID_LIST.get(applyMysteryArmorEffect(playerEntity, ArmorSets.MYSTERY)) == NIMBLE_TURTLE_EFFECTS)
                 || (BLUE_ARMOR_EFFECT_ID_LIST.get(applyMysteryArmorEffect(playerEntity, ArmorSets.BLUE_MYSTERY)) == NIMBLE_TURTLE_EFFECTS)) {
-            playerEntity.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 60, 1, false,
+            // TRAVELCORE: Сопротивление I + Регенерация I (было II + II)
+            playerEntity.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 60, 0, false,
                     false));
-            playerEntity.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, 60, 1, false,
+            playerEntity.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, 60, 0, false,
                     false));
+            cooldowns.setMcdaNimbleTurtleCooldown(NIMBLE_TURTLE_COOLDOWN_TICKS);
         }
 
     }
@@ -525,6 +538,10 @@ public class ArmorEffects {
     }
 
     public static boolean gildedGloryTotemEffect(LivingEntity livingEntity) {
+        // TRAVELCORE: перезарядка ложного идола 10 минут на игрока; пока она идёт, идол не срабатывает
+        if (livingEntity instanceof IMcdaCooldowns cooldowns && cooldowns.getMcdaFalseIdolCooldown() > 0)
+            return false;
+
         if (CleanlinessHelper.checkFullArmor(livingEntity, ArmorSets.GILDED)
                 && livingEntity.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE)) {
 
@@ -539,6 +556,8 @@ public class ArmorEffects {
             };
             mcdaDamageEquipment(livingEntity, equipmentSlot, 0.5f);
             CleanlinessHelper.onTotemDeathEffects(livingEntity);
+            if (livingEntity instanceof IMcdaCooldowns cooldowns)
+                cooldowns.setMcdaFalseIdolCooldown(FALSE_IDOL_COOLDOWN_TICKS);
             return true;
         }
         return false;

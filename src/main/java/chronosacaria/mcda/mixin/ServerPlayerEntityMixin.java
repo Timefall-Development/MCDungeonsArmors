@@ -1,6 +1,7 @@
 
 package chronosacaria.mcda.mixin;
 
+import chronosacaria.mcda.api.interfaces.IMcdaCooldowns;
 import chronosacaria.mcda.effects.ArmorEffects;
 import chronosacaria.mcda.effects.EnchantmentEffects;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -51,5 +52,15 @@ public class ServerPlayerEntityMixin {
         ServerPlayerEntity playerEntity = (ServerPlayerEntity) (Object) this;
 
         ArmorEffects.sweetBerrySpeed(playerEntity);
+    }
+
+    // TRAVELCORE: при возрождении и при выходе из Энда создаётся новая сущность игрока.
+    // Переносим перезарядки, чтобы их нельзя было сбросить смертью или порталом.
+    @Inject(method = "copyFrom", at = @At("TAIL"))
+    private void mcda$copyArmorCooldowns(ServerPlayerEntity oldPlayer, boolean alive, CallbackInfo ci) {
+        IMcdaCooldowns newCooldowns = (IMcdaCooldowns) (Object) this;
+        IMcdaCooldowns oldCooldowns = (IMcdaCooldowns) oldPlayer;
+        newCooldowns.setMcdaNimbleTurtleCooldown(oldCooldowns.getMcdaNimbleTurtleCooldown());
+        newCooldowns.setMcdaFalseIdolCooldown(oldCooldowns.getMcdaFalseIdolCooldown());
     }
 }
