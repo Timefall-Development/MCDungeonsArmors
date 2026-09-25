@@ -41,7 +41,7 @@ public abstract class ItemStackMixin {
             if (sets.contains(armorItem.getSet())) {
                 stack.getOrCreateNbt().putInt("dominance", CleanlinessHelper.random.nextInt(99));
                 stack.getOrCreateNbt().putInt("mystery_effect",
-                        CleanlinessHelper.random.nextInt(effects.get(sets.indexOf(armorItem.getSet())).size() - 1) + 1);
+                        ArmorEffects.rollMysteryEffectIndex(effects.get(sets.indexOf(armorItem.getSet()))));
             }
         }
     }

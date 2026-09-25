@@ -5,6 +5,7 @@ import chronosacaria.mcda.api.AOECloudHelper;
 import chronosacaria.mcda.api.AOEHelper;
 import chronosacaria.mcda.api.AbilityHelper;
 import chronosacaria.mcda.api.CleanlinessHelper;
+import chronosacaria.mcda.api.interfaces.IMcdaCooldowns;
 import chronosacaria.mcda.blocks.FadingObsidianBlock;
 import chronosacaria.mcda.entities.SummonedBeeEntity;
 import chronosacaria.mcda.items.ArmorSets;
@@ -56,6 +57,10 @@ import static chronosacaria.mcda.effects.ArmorEffectID.*;
 
 public class ArmorEffects {
 
+    // TRAVELCORE: перезарядки эффектов, в тиках
+    public static final int NIMBLE_TURTLE_COOLDOWN_TICKS = 10 * 20;       // 10 секунд
+    public static final int FALSE_IDOL_COOLDOWN_TICKS = 10 * 60 * 20;     // 10 минут
+
     public static EntityType<SummonedBeeEntity> summonedBee = SummonedEntityRegistry.SUMMONED_BEE_ENTITY;
 
     public static final List<StatusEffect> TITAN_SHROUD_STATUS_EFFECTS_LIST =
@@ -86,9 +91,49 @@ public class ArmorEffects {
     public static final List<ArmorEffectID> BLUE_ARMOR_EFFECT_ID_LIST =
             List.of(MYSTERY_EFFECTS, FLUID_FREEZING, FROST_BITE_EFFECT, NIMBLE_TURTLE_EFFECTS, SLOW_FALLING, WATER_BREATHING);
 
+    // TRAVELCORE: индекс 5 раньше занимал SOULDANCER_GRACE. Этот эффект проверяется только для
+    // Мантии танцора душ, поэтому у фиолетовой брони с ним не было никакого эффекта. Позиция
+    // оставлена занятой заглушкой MYSTERY_EFFECTS («нет эффекта»), чтобы номера 6 и 7, уже
+    // сохранённые в NBT предметов, не сдвинулись на чужой эффект. Новые предметы индекс 5 не
+    // получают (rollMysteryEffectIndex), а старые с индексом 5 один раз перебрасываются на
+    // сервере (applyMysteryArmorEffect).
     public static final List<ArmorEffectID> PURPLE_ARMOR_EFFECT_ID_LIST =
             List.of(MYSTERY_EFFECTS, CURIOUS_TELEPORTATION, INVISIBILITY, SHULKER_LIKE, SPIDER_CLIMBING,
-                    SOULDANCER_GRACE, SPRINTING, WEB_WALKING);
+                    MYSTERY_EFFECTS, SPRINTING, WEB_WALKING);
+
+    /** Список случайных эффектов загадочной брони данного цвета или null, если набор не загадочный. */
+    public static List<ArmorEffectID> getMysteryEffectList(ArmorSets armorSets) {
+        return switch (armorSets) {
+            case MYSTERY -> ARMOR_EFFECT_ID_LIST;
+            case RED_MYSTERY -> RED_ARMOR_EFFECT_ID_LIST;
+            case GREEN_MYSTERY -> GREEN_ARMOR_EFFECT_ID_LIST;
+            case BLUE_MYSTERY -> BLUE_ARMOR_EFFECT_ID_LIST;
+            case PURPLE_MYSTERY -> PURPLE_ARMOR_EFFECT_ID_LIST;
+            default -> null;
+        };
+    }
+
+    /** Номер реального эффекта в списке: MYSTERY_EFFECTS (индекс 0 и заглушки) не выпадает. */
+    public static boolean isValidMysteryEffectIndex(List<ArmorEffectID> effects, int index) {
+        return index > 0 && index < effects.size() && effects.get(index) != MYSTERY_EFFECTS;
+    }
+
+    /** Случайный номер эффекта для нового предмета загадочной брони — только среди настоящих эффектов. */
+    public static int rollMysteryEffectIndex(List<ArmorEffectID> effects) {
+        int validCount = 0;
+        for (int i = 1; i < effects.size(); i++)
+            if (effects.get(i) != MYSTERY_EFFECTS)
+                validCount++;
+        int pick = CleanlinessHelper.random.nextInt(validCount);
+        for (int i = 1; i < effects.size(); i++) {
+            if (effects.get(i) != MYSTERY_EFFECTS) {
+                if (pick == 0)
+                    return i;
+                pick--;
+            }
+        }
+        return 0; // недостижимо
+    }
 
     public static int applyMysteryArmorEffect(LivingEntity livingEntity, ArmorSets armorSets) {
         if (!Mcda.CONFIG.mcdaEnableEnchantAndEffectConfig.enableArmorEffect.get(MYSTERY_EFFECTS))
@@ -109,12 +154,28 @@ public class ArmorEffects {
             domArr[2] = leggingsStack.getOrCreateNbt().getInt("dominance");
             domArr[3] = bootsStack.getOrCreateNbt().getInt("dominance");
 
-            switch (mcdaIndexOfLargestElementInArray(domArr)) {
-                case 0: return helmetStack.getOrCreateNbt().getInt("mystery_effect");
-                case 1: return chestplateStack.getOrCreateNbt().getInt("mystery_effect");
-                case 2: return leggingsStack.getOrCreateNbt().getInt("mystery_effect");
-                case 3: return bootsStack.getOrCreateNbt().getInt("mystery_effect");
+            ItemStack dominantStack = switch (mcdaIndexOfLargestElementInArray(domArr)) {
+                case 0 -> helmetStack;
+                case 1 -> chestplateStack;
+                case 2 -> leggingsStack;
+                default -> bootsStack;
+            };
+            int effectIndex = dominantStack.getOrCreateNbt().getInt("mystery_effect");
+
+            // TRAVELCORE: защита от номеров, которых нет в списке (раньше — IndexOutOfBounds),
+            // и разовая переброска выведенного из списка номера (фиолетовый индекс 5).
+            List<ArmorEffectID> effects = getMysteryEffectList(armorSets);
+            if (effects == null || effectIndex == 0)
+                return effectIndex;
+            if (effectIndex < 0 || effectIndex >= effects.size())
+                return 0;
+            if (effects.get(effectIndex) == MYSTERY_EFFECTS) {
+                if (livingEntity.getWorld().isClient)
+                    return 0;
+                effectIndex = rollMysteryEffectIndex(effects);
+                dominantStack.getOrCreateNbt().putInt("mystery_effect", effectIndex);
             }
+            return effectIndex;
         }
         return 0;
     }
@@ -313,14 +374,22 @@ public class ArmorEffects {
     public static void applyNimbleTurtleEffects(PlayerEntity playerEntity) {
         if (!playerEntity.isAlive())
             return;
+        if (playerEntity.getWorld().isClient)
+            return;
+        // TRAVELCORE: перезарядка 10 секунд на игрока
+        IMcdaCooldowns cooldowns = (IMcdaCooldowns) playerEntity;
+        if (cooldowns.getMcdaNimbleTurtleCooldown() > 0)
+            return;
 
         if (CleanlinessHelper.checkFullArmor(playerEntity, ArmorSets.NIMBLE_TURTLE)
                 || (ARMOR_EFFECT_ID_LIST.get(applyMysteryArmorEffect(playerEntity, ArmorSets.MYSTERY)) == NIMBLE_TURTLE_EFFECTS)
                 || (BLUE_ARMOR_EFFECT_ID_LIST.get(applyMysteryArmorEffect(playerEntity, ArmorSets.BLUE_MYSTERY)) == NIMBLE_TURTLE_EFFECTS)) {
-            playerEntity.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 60, 1, false,
+            // TRAVELCORE: Сопротивление I + Регенерация I (было II + II)
+            playerEntity.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 60, 0, false,
                     false));
-            playerEntity.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, 60, 1, false,
+            playerEntity.addStatusEffect(new StatusEffectInstance(StatusEffects.REGENERATION, 60, 0, false,
                     false));
+            cooldowns.setMcdaNimbleTurtleCooldown(NIMBLE_TURTLE_COOLDOWN_TICKS);
         }
 
     }
@@ -455,10 +524,11 @@ public class ArmorEffects {
         if (!CleanlinessHelper.checkFullArmor(livingEntity, ArmorSets.SPLENDID))
             return;
 
-        if (percentToOccur(30)) {
+        // TRAVELCORE: шанс 15% (было 30%), урон по площади — 50% урона удара (было 100%)
+        if (percentToOccur(15)) {
 
             for (LivingEntity nearbyEntity : AOEHelper.getAoeTargets(target, livingEntity, 6.0f)){
-                float damageToBeDone = (float) livingEntity.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE);
+                float damageToBeDone = (float) livingEntity.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE) * 0.5f;
                 if (nearbyEntity instanceof IllagerEntity){
                     damageToBeDone = damageToBeDone * 1.5f;
                 }
@@ -484,7 +554,7 @@ public class ArmorEffects {
 
     public static float archersProwessDamageBuff(LivingEntity livingEntity) {
         if ((CleanlinessHelper.checkFullArmor(livingEntity, ArmorSets.ARCHER)))
-            return 1.5f;
+            return 1.2f; // TRAVELCORE: было 1.5
         return 1f;
     }
 
@@ -524,6 +594,10 @@ public class ArmorEffects {
     }
 
     public static boolean gildedGloryTotemEffect(LivingEntity livingEntity) {
+        // TRAVELCORE: перезарядка ложного идола 10 минут на игрока; пока она идёт, идол не срабатывает
+        if (livingEntity instanceof IMcdaCooldowns cooldowns && cooldowns.getMcdaFalseIdolCooldown() > 0)
+            return false;
+
         if (CleanlinessHelper.checkFullArmor(livingEntity, ArmorSets.GILDED)
                 && livingEntity.hasStatusEffect(StatusEffects.HERO_OF_THE_VILLAGE)) {
 
@@ -538,6 +612,8 @@ public class ArmorEffects {
             };
             mcdaDamageEquipment(livingEntity, equipmentSlot, 0.5f);
             CleanlinessHelper.onTotemDeathEffects(livingEntity);
+            if (livingEntity instanceof IMcdaCooldowns cooldowns)
+                cooldowns.setMcdaFalseIdolCooldown(FALSE_IDOL_COOLDOWN_TICKS);
             return true;
         }
         return false;
@@ -737,8 +813,8 @@ public class ArmorEffects {
                 } else {
                     //Sooner Starvation
                     playerEntity.damage(playerEntity.getWorld().getDamageSources().starve(), 0.5f);
-                    //apply Strength 3
-                    StatusEffectInstance hungerPain = new StatusEffectInstance(StatusEffects.STRENGTH, 42, 2,
+                    //apply Strength 2 (TRAVELCORE: было Strength 3, урон от голода оставлен)
+                    StatusEffectInstance hungerPain = new StatusEffectInstance(StatusEffects.STRENGTH, 42, 1,
                             false, true);
                     playerEntity.removeStatusEffect(StatusEffects.STRENGTH);
                     playerEntity.addStatusEffect(hungerPain);
@@ -835,7 +911,8 @@ public class ArmorEffects {
                 || (ARMOR_EFFECT_ID_LIST.get(applyMysteryArmorEffect(playerEntity, ArmorSets.MYSTERY)) == RENEGADES_RUSH)
                 || (RED_ARMOR_EFFECT_ID_LIST.get(applyMysteryArmorEffect(playerEntity, ArmorSets.RED_MYSTERY)) == RENEGADES_RUSH)) {
             if (playerEntity.isSprinting()) {
-                StatusEffectInstance strength = new StatusEffectInstance(StatusEffects.STRENGTH, 42, 2, false,
+                // TRAVELCORE: Сила I вместо Силы III
+                StatusEffectInstance strength = new StatusEffectInstance(StatusEffects.STRENGTH, 42, 0, false,
                         false);
                 playerEntity.addStatusEffect(strength);
             }
