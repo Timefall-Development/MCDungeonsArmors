@@ -91,9 +91,49 @@ public class ArmorEffects {
     public static final List<ArmorEffectID> BLUE_ARMOR_EFFECT_ID_LIST =
             List.of(MYSTERY_EFFECTS, FLUID_FREEZING, FROST_BITE_EFFECT, NIMBLE_TURTLE_EFFECTS, SLOW_FALLING, WATER_BREATHING);
 
+    // TRAVELCORE: индекс 5 раньше занимал SOULDANCER_GRACE. Этот эффект проверяется только для
+    // Мантии танцора душ, поэтому у фиолетовой брони с ним не было никакого эффекта. Позиция
+    // оставлена занятой заглушкой MYSTERY_EFFECTS («нет эффекта»), чтобы номера 6 и 7, уже
+    // сохранённые в NBT предметов, не сдвинулись на чужой эффект. Новые предметы индекс 5 не
+    // получают (rollMysteryEffectIndex), а старые с индексом 5 один раз перебрасываются на
+    // сервере (applyMysteryArmorEffect).
     public static final List<ArmorEffectID> PURPLE_ARMOR_EFFECT_ID_LIST =
             List.of(MYSTERY_EFFECTS, CURIOUS_TELEPORTATION, INVISIBILITY, SHULKER_LIKE, SPIDER_CLIMBING,
-                    SOULDANCER_GRACE, SPRINTING, WEB_WALKING);
+                    MYSTERY_EFFECTS, SPRINTING, WEB_WALKING);
+
+    /** Список случайных эффектов загадочной брони данного цвета или null, если набор не загадочный. */
+    public static List<ArmorEffectID> getMysteryEffectList(ArmorSets armorSets) {
+        return switch (armorSets) {
+            case MYSTERY -> ARMOR_EFFECT_ID_LIST;
+            case RED_MYSTERY -> RED_ARMOR_EFFECT_ID_LIST;
+            case GREEN_MYSTERY -> GREEN_ARMOR_EFFECT_ID_LIST;
+            case BLUE_MYSTERY -> BLUE_ARMOR_EFFECT_ID_LIST;
+            case PURPLE_MYSTERY -> PURPLE_ARMOR_EFFECT_ID_LIST;
+            default -> null;
+        };
+    }
+
+    /** Номер реального эффекта в списке: MYSTERY_EFFECTS (индекс 0 и заглушки) не выпадает. */
+    public static boolean isValidMysteryEffectIndex(List<ArmorEffectID> effects, int index) {
+        return index > 0 && index < effects.size() && effects.get(index) != MYSTERY_EFFECTS;
+    }
+
+    /** Случайный номер эффекта для нового предмета загадочной брони — только среди настоящих эффектов. */
+    public static int rollMysteryEffectIndex(List<ArmorEffectID> effects) {
+        int validCount = 0;
+        for (int i = 1; i < effects.size(); i++)
+            if (effects.get(i) != MYSTERY_EFFECTS)
+                validCount++;
+        int pick = CleanlinessHelper.random.nextInt(validCount);
+        for (int i = 1; i < effects.size(); i++) {
+            if (effects.get(i) != MYSTERY_EFFECTS) {
+                if (pick == 0)
+                    return i;
+                pick--;
+            }
+        }
+        return 0; // недостижимо
+    }
 
     public static int applyMysteryArmorEffect(LivingEntity livingEntity, ArmorSets armorSets) {
         if (!Mcda.CONFIG.mcdaEnableEnchantAndEffectConfig.enableArmorEffect.get(MYSTERY_EFFECTS))
@@ -114,12 +154,28 @@ public class ArmorEffects {
             domArr[2] = leggingsStack.getOrCreateNbt().getInt("dominance");
             domArr[3] = bootsStack.getOrCreateNbt().getInt("dominance");
 
-            switch (mcdaIndexOfLargestElementInArray(domArr)) {
-                case 0: return helmetStack.getOrCreateNbt().getInt("mystery_effect");
-                case 1: return chestplateStack.getOrCreateNbt().getInt("mystery_effect");
-                case 2: return leggingsStack.getOrCreateNbt().getInt("mystery_effect");
-                case 3: return bootsStack.getOrCreateNbt().getInt("mystery_effect");
+            ItemStack dominantStack = switch (mcdaIndexOfLargestElementInArray(domArr)) {
+                case 0 -> helmetStack;
+                case 1 -> chestplateStack;
+                case 2 -> leggingsStack;
+                default -> bootsStack;
+            };
+            int effectIndex = dominantStack.getOrCreateNbt().getInt("mystery_effect");
+
+            // TRAVELCORE: защита от номеров, которых нет в списке (раньше — IndexOutOfBounds),
+            // и разовая переброска выведенного из списка номера (фиолетовый индекс 5).
+            List<ArmorEffectID> effects = getMysteryEffectList(armorSets);
+            if (effects == null || effectIndex == 0)
+                return effectIndex;
+            if (effectIndex < 0 || effectIndex >= effects.size())
+                return 0;
+            if (effects.get(effectIndex) == MYSTERY_EFFECTS) {
+                if (livingEntity.getWorld().isClient)
+                    return 0;
+                effectIndex = rollMysteryEffectIndex(effects);
+                dominantStack.getOrCreateNbt().putInt("mystery_effect", effectIndex);
             }
+            return effectIndex;
         }
         return 0;
     }
