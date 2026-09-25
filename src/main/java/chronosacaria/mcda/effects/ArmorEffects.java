@@ -455,10 +455,11 @@ public class ArmorEffects {
         if (!CleanlinessHelper.checkFullArmor(livingEntity, ArmorSets.SPLENDID))
             return;
 
-        if (percentToOccur(30)) {
+        // TRAVELCORE: шанс 15% (было 30%), урон по площади — 50% урона удара (было 100%)
+        if (percentToOccur(15)) {
 
             for (LivingEntity nearbyEntity : AOEHelper.getAoeTargets(target, livingEntity, 6.0f)){
-                float damageToBeDone = (float) livingEntity.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE);
+                float damageToBeDone = (float) livingEntity.getAttributeValue(EntityAttributes.GENERIC_ATTACK_DAMAGE) * 0.5f;
                 if (nearbyEntity instanceof IllagerEntity){
                     damageToBeDone = damageToBeDone * 1.5f;
                 }
@@ -484,7 +485,7 @@ public class ArmorEffects {
 
     public static float archersProwessDamageBuff(LivingEntity livingEntity) {
         if ((CleanlinessHelper.checkFullArmor(livingEntity, ArmorSets.ARCHER)))
-            return 1.5f;
+            return 1.2f; // TRAVELCORE: было 1.5
         return 1f;
     }
 
@@ -737,8 +738,8 @@ public class ArmorEffects {
                 } else {
                     //Sooner Starvation
                     playerEntity.damage(playerEntity.getWorld().getDamageSources().starve(), 0.5f);
-                    //apply Strength 3
-                    StatusEffectInstance hungerPain = new StatusEffectInstance(StatusEffects.STRENGTH, 42, 2,
+                    //apply Strength 2 (TRAVELCORE: было Strength 3, урон от голода оставлен)
+                    StatusEffectInstance hungerPain = new StatusEffectInstance(StatusEffects.STRENGTH, 42, 1,
                             false, true);
                     playerEntity.removeStatusEffect(StatusEffects.STRENGTH);
                     playerEntity.addStatusEffect(hungerPain);
@@ -835,7 +836,8 @@ public class ArmorEffects {
                 || (ARMOR_EFFECT_ID_LIST.get(applyMysteryArmorEffect(playerEntity, ArmorSets.MYSTERY)) == RENEGADES_RUSH)
                 || (RED_ARMOR_EFFECT_ID_LIST.get(applyMysteryArmorEffect(playerEntity, ArmorSets.RED_MYSTERY)) == RENEGADES_RUSH)) {
             if (playerEntity.isSprinting()) {
-                StatusEffectInstance strength = new StatusEffectInstance(StatusEffects.STRENGTH, 42, 2, false,
+                // TRAVELCORE: Сила I вместо Силы III
+                StatusEffectInstance strength = new StatusEffectInstance(StatusEffects.STRENGTH, 42, 0, false,
                         false);
                 playerEntity.addStatusEffect(strength);
             }
